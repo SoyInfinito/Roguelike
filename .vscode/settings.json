@@ -1,0 +1,17 @@
+{
+    // Template VS Code Java settings. Replace paths with your JDK 21 install location.
+    "java.jdt.ls.java.home": "C:\\Program Files\\Eclipse Adoptium\\jdk-21",
+    "java.configuration.runtimes": [
+        {
+            "name": "JavaSE-21",
+            "path": "C:\\Program Files\\Eclipse Adoptium\\jdk-21",
+            "default": true
+        }
+    ],
+    // If you use referenced libraries in lib/, keep defaults but the project will use the configured runtime
+    "java.project.referencedLibraries": [
+        "lib/**/*.jar"
+    ],
+    "java.project.sourcePaths": ["src"],
+    "java.project.outputPath": "bin"
+}
