@@ -10,6 +10,9 @@ public class Roguelike {
     private Level currentLevel;
     private int playerX;
     private int playerY;
+    private int lastTriedWallX = -1;
+    private int lastTriedWallY = -1;
+    private String lastMessage = "";
     private int currentFloor = 1;
 
     public Roguelike() {
@@ -41,11 +44,38 @@ public class Roguelike {
     // Display the current map
     private void display() {
         System.out.println("Floor " + currentFloor);
+        // Compute FOV around player and render visible/explored tiles
+        currentLevel.computeFOV(playerX, playerY, Constants.FOV_RADIUS);
         for (int y = 0; y < Constants.HEIGHT; y++) {
             for (int x = 0; x < Constants.WIDTH; x++) {
-                System.out.print(currentLevel.map[x][y]);
+                if (x == playerX && y == playerY) {
+                    System.out.print('@');
+                } else if (currentLevel.visible[x][y]) {
+                    char tile = currentLevel.map[x][y];
+                    // If this is a wall but adjacent to the player, show as '+' to indicate nearby wall
+                    if (tile == '#') {
+                        if (Math.abs(x - playerX) + Math.abs(y - playerY) == 1) System.out.print('+');
+                        else System.out.print('#');
+                    } else {
+                        System.out.print(tile);
+                    }
+                } else if (currentLevel.explored[x][y]) {
+                    // Show explored floors dimly
+                    char c = currentLevel.map[x][y];
+                    if (x == lastTriedWallX && y == lastTriedWallY) {
+                        // attempted wall (if it's explored show 'X')
+                        System.out.print('X');
+                    } else if (c == '.') System.out.print(',');
+                    else System.out.print('#');
+                } else {
+                    System.out.print(' ');
+                }
             }
             System.out.println();
+        }
+        // HUD message line
+        if (lastMessage != null && !lastMessage.isEmpty()) {
+            System.out.println(lastMessage);
         }
     }
 
@@ -64,6 +94,9 @@ public class Roguelike {
             case 'd': newX++; break;
             default: System.out.println("Invalid input. Use W/A/S/D.");
         }
+
+        int attemptX = newX;
+        int attemptY = newY;
 
         // Check validity
     if (newX >= 0 && newX < Constants.WIDTH && newY >= 0 && newY < Constants.HEIGHT && currentLevel.map[newX][newY] != '#') {
@@ -94,6 +127,16 @@ public class Roguelike {
             }
         } else {
             // Invalid: revert
+            // Treat the outer boundary as wall as well: clamp attemptX/Y to map bounds for display
+            int clampedX = Math.max(0, Math.min(attemptX, Constants.WIDTH - 1));
+            int clampedY = Math.max(0, Math.min(attemptY, Constants.HEIGHT - 1));
+            if (clampedX >= 0 && clampedX < Constants.WIDTH && clampedY >= 0 && clampedY < Constants.HEIGHT && currentLevel.map[clampedX][clampedY] == '#') {
+                lastTriedWallX = clampedX;
+                lastTriedWallY = clampedY;
+                currentLevel.explored[clampedX][clampedY] = true;
+            }
+            // HUD message
+            lastMessage = "You hit a wall";
             newX = playerX;
             newY = playerY;
         }
@@ -102,6 +145,8 @@ public class Roguelike {
     currentLevel.map[newX][newY] = '@';
         playerX = newX;
         playerY = newY;
+
+        // Do not clear lastTriedWall here — keep 'X' persistent until user clears it or the tile changes
     }
 
     public static void main(String[] args) {
@@ -133,14 +178,20 @@ class Level {
     int playerStartX, playerStartY;
     int upStairX, upStairY;
     int downStairX, downStairY;
+    boolean[][] visible;
+    boolean[][] explored;
     private Random random = new Random();
 
     public Level(int width, int height) {
         map = new char[width][height];
+        visible = new boolean[width][height];
+        explored = new boolean[width][height];
         // Fill with walls initially
         for (int x = 0; x < width; x++) {
             for (int y = 0; y < height; y++) {
                 map[x][y] = '#';
+                visible[x][y] = false;
+                explored[x][y] = false;
             }
         }
     }
@@ -258,6 +309,72 @@ class Level {
               downStairY = random.nextInt(Constants.HEIGHT);
         } while (map[downStairX][downStairY] != '.' || (downStairX == upStairX && downStairY == upStairY));
         map[downStairX][downStairY] = '>';
+    }
+
+    // Compute FOV using recursive shadowcasting (octant-based)
+    public void computeFOV(int cx, int cy, int radius) {
+        int w = map.length;
+        int h = map[0].length;
+        // Clear visibility for this frame
+        for (int x = 0; x < w; x++) {
+            for (int y = 0; y < h; y++) visible[x][y] = false;
+        }
+        visible[cx][cy] = true;
+        explored[cx][cy] = true;
+
+        // Octant multipliers (xx, xy, yx, yy)
+        final int[][] mult = new int[][] {
+            {1, 0, 0, 1}, {0, 1, 1, 0}, {-1, 0, 0, 1}, {0, -1, 1, 0},
+            {1, 0, 0, -1}, {0, 1, -1, 0}, {-1, 0, 0, -1}, {0, -1, -1, 0}
+        };
+
+        for (int oct = 0; oct < 8; oct++) {
+            castLight(cx, cy, 1, 1.0, 0.0, radius, mult[oct][0], mult[oct][1], mult[oct][2], mult[oct][3]);
+        }
+    }
+
+    // Recursive shadowcasting helper for one octant
+    private void castLight(int cx, int cy, int row, double start, double end, int radius, int xx, int xy, int yx, int yy) {
+        if (start < end) return;
+        double newStart = 0.0;
+        for (int depth = row; depth <= radius; depth++) {
+            boolean blocked = false;
+            for (int i = -depth; i <= 0; i++) {
+                double lSlope = (i - 0.5) / (depth + 0.5);
+                double rSlope = (i + 0.5) / (depth - 0.5);
+                if (start < rSlope) continue;
+                if (end > lSlope) break;
+
+                int dx = i;
+                int dy = depth;
+                int ax = cx + dx * xx + dy * xy;
+                int ay = cy + dx * yx + dy * yy;
+                if (ax < 0 || ay < 0 || ax >= map.length || ay >= map[0].length) continue;
+
+                double dist2 = dx * dx + dy * dy;
+                if (dist2 <= radius * radius) {
+                    visible[ax][ay] = true;
+                    explored[ax][ay] = true;
+                }
+
+                if (blocked) {
+                    if (map[ax][ay] == '#') {
+                        newStart = rSlope;
+                        continue;
+                    } else {
+                        blocked = false;
+                        start = newStart;
+                    }
+                } else {
+                    if (map[ax][ay] == '#') {
+                        blocked = true;
+                        newStart = rSlope;
+                        castLight(cx, cy, depth + 1, start, lSlope, radius, xx, xy, yx, yy);
+                    }
+                }
+            }
+            if (blocked) break;
+        }
     }
 
     // Place player randomly on a floor tile (not on stairs)
